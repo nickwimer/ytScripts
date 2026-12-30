@@ -462,6 +462,42 @@ def test_slice_average_has_the_units_of_the_domain_average(normal):
     assert float(plane.mean("rho", weight=weight)) == pytest.approx(expected)
 
 
+@pytest.fixture
+def run_averages(tmp_path, monkeypatch):
+    """Return a function that runs extract_averages.py on ds and loads what it saves.
+
+    The script reads AMReX plotfiles, whose fields yt calls ("boxlib", name), so the
+    given fields, a function and units for each name, are added to ds under such names.
+    """
+
+    def run(ds, fields, options):
+        monkeypatch.setattr(ds, "fluid_types", (*ds.fluid_types, "boxlib"))
+        for name, (function, units) in fields.items():
+            ds.add_field(
+                ("boxlib", name),
+                function=function,
+                sampling_type="cell",
+                units=units,
+                force_override=True,
+            )
+        monkeypatch.setattr(
+            utils, "load_dataseries", lambda **kwargs: (yt.DatasetSeries([ds]), {})
+        )
+        monkeypatch.setattr(
+            "sys.argv",
+            [
+                "extract_averages.py",
+                *DATA,
+                *("--name", "averages", "--outpath", str(tmp_path)),
+                *options,
+            ],
+        )
+        averages.main()
+        return pd.read_pickle(tmp_path / "averages.pkl")
+
+    return run
+
+
 @pytest.mark.parametrize(
     "options, fine_share",
     [
@@ -475,40 +511,53 @@ def test_slice_average_has_the_units_of_the_domain_average(normal):
     ],
 )
 def test_averages_script_over_domain_and_slices(
-    amr_ds, tmp_path, monkeypatch, options, fine_share
+    amr_ds, run_averages, options, fine_share
 ):
     """The mean level the script saves is the share of the fine grid."""
-    # The script reads AMReX plotfiles, whose fields yt calls ("boxlib", name)
-    monkeypatch.setattr(amr_ds, "fluid_types", (*amr_ds.fluid_types, "boxlib"))
+
+    def vfrac(field, data):
+        return np.where(data["index", "x"].d < 0.25, 0.0, 1.0)
+
     fields = {
-        "level": lambda field, data: data["index", "grid_level"],
-        "vfrac": lambda field, data: np.where(data["index", "x"].d < 0.25, 0.0, 1.0),
+        "level": (lambda field, data: data["index", "grid_level"], ""),
+        "vfrac": (vfrac, ""),
     }
-    for name, function in fields.items():
-        amr_ds.add_field(
-            ("boxlib", name),
-            function=function,
-            sampling_type="cell",
-            units="",
-            force_override=True,
-        )
-    monkeypatch.setattr(
-        utils, "load_dataseries", lambda **kwargs: (yt.DatasetSeries([amr_ds]), {})
-    )
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "extract_averages.py",
-            *DATA,
-            *("--fields", "level", "--name", "averages"),
-            *("--outpath", str(tmp_path)),
-            *options,
-        ],
-    )
-    averages.main()
-    saved = pd.read_pickle(tmp_path / "averages.pkl")
+    saved = run_averages(amr_ds, fields, ["--fields", "level", *options])
     assert list(saved.columns) == ["time", "level"]
     assert float(saved["level"].iloc[0]) == pytest.approx(fine_share)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [],
+        ["--normal", "z", "--location", "0.6"],
+        ["--normal", "xz", "--location", "0.6"],
+    ],
+)
+def test_averages_are_saved_in_the_units_of_the_field(run_averages, options):
+    """With --SI a code_length is 1 m, but the weight of an average is in cm**3.
+
+    Left in the units yt gives it, the average of a density would be 1e6 times too
+    small, and that of a momentum, which is per square meter, 1e4 times.
+    """
+    units = {
+        "density": "code_mass/code_length**3",
+        "xmom": "code_mass/(code_time*code_length**2)",
+        "temp": "K",
+    }
+    ds = yt.load_uniform_grid(
+        {name: (np.full((4, 4, 4), 1.2), unit) for name, unit in units.items()},
+        (4, 4, 4),
+        length_unit="m",
+        mass_unit="kg",
+    )
+    fields = {
+        name: (lambda field, data: data["stream", field.name[1]], unit)
+        for name, unit in units.items()
+    }
+    saved = run_averages(ds, fields, ["--SI", "--fields", *units, *options])
+    assert [float(saved[name].iloc[0]) for name in units] == pytest.approx([1.2] * 3)
 
 
 @pytest.mark.parametrize("do_yt", [False, True])

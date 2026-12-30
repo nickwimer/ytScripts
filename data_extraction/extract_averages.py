@@ -104,6 +104,17 @@ def average_weight(ds, normal=None, location=None):
     return ("index", "slice_weight")
 
 
+def field_average(data, field, weight):
+    """Return the weighted average of a field over data, in the units of the field.
+
+    Only the number is saved, so its units matter. yt puts those of the weight into the
+    average: with --SI, where a code_length is a meter, it gives a density per cubic
+    centimeter, a millionth of the value per cubic meter.
+    """
+    average = data.mean(field, weight=weight)
+    return average.to(data.ds.field_info[field].units)
+
+
 def main():
     # Parse the input arguments
     parser = get_parser()
@@ -188,7 +199,7 @@ def main():
         # Loop over the specified variables
         tmp_data = {}
         for field in args["fields"]:
-            tmp_data[field] = data.mean(("boxlib", field), weight=weight)
+            tmp_data[field] = field_average(data, ("boxlib", field), weight)
 
         sto.result = tmp_data
 
