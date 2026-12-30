@@ -208,14 +208,14 @@ def test_diagonal_slice_extraction(position_ds):
 def test_diagonal_slice_average(position_ds):
     data = position_ds.all_data()
     plane = averages.slice_data(position_ds, data, "xz", 2.0 * R)
-    weight = averages.average_weight(position_ds, "xz")
+    weight = averages.average_weight(position_ds, "xz", 2.0 * R)
     assert float(plane.mean("unity", weight=weight)) == pytest.approx(1.0)
-    # x + z is about 2 on the plane, and y covers its whole range
+    # x + z is 2 on the plane, and y covers its whole range
     assert float(plane.mean("pos_y", weight=weight)) == pytest.approx(1.0)
     x_plus_z = float(plane.mean("pos_x", weight=weight)) + float(
         plane.mean("pos_z", weight=weight)
     )
-    assert x_plus_z == pytest.approx(2.0, abs=0.2)
+    assert x_plus_z == pytest.approx(2.0)
 
     # An axis normal is a plain slice
     plane = averages.slice_data(position_ds, data, "x", 0.6)
@@ -413,6 +413,24 @@ def test_slice_average_counts_each_level_by_its_area(amr_ds, normal):
     assert float(domain.mean(level, weight=volume)) == pytest.approx(1 / 8)
 
 
+@pytest.mark.parametrize("distance", [0.0, 0.03, 1 / 16, 0.2, 0.3])
+@pytest.mark.parametrize("normal", ["xz", "x-z", "xy", "y-z"])
+def test_diagonal_slice_average_counts_each_cell_by_its_cut(amr_ds, normal, distance):
+    """Planes such as x + z = 1 - distance, or x - z = -distance for a signed normal.
+
+    In x they are 1 - distance long, with 1/2 - distance of that in the fine grid, which
+    also covers half of the third axis. The distances put the plane through the corners
+    of all cells, of none, and of the fine cells only.
+    """
+    middle = 0.0 if "-" in normal else 1.0
+    location = (middle - distance) * R
+    plane = averages.slice_data(amr_ds, amr_ds.all_data(), normal, location)
+    weight = averages.average_weight(amr_ds, normal, location)
+    fine_share = 0.5 * (0.5 - distance) / (1.0 - distance)
+    level = ("index", "grid_level")
+    assert float(plane.mean(level, weight=weight)) == pytest.approx(fine_share)
+
+
 def test_axis_slice_average_of_one_level_is_not_changed(position_ds):
     """Cells of one size have the same share of the area as of the volume."""
     plane = averages.slice_data(position_ds, position_ds.all_data(), "x", 0.6)
@@ -424,7 +442,8 @@ def test_axis_slice_average_of_one_level_is_not_changed(position_ds):
         )
 
 
-def test_slice_average_has_the_units_of_the_domain_average():
+@pytest.mark.parametrize("normal", ["z", "xz"])
+def test_slice_average_has_the_units_of_the_domain_average(normal):
     """The average of a density depends on the units of the weight.
 
     yt gives cell volumes in cm**3, and with --SI a code_length is 1 m. A weight in
@@ -438,8 +457,8 @@ def test_slice_average_has_the_units_of_the_domain_average():
     )
     domain = ds.all_data()
     expected = float(domain.mean("rho", weight=averages.average_weight(ds)))
-    plane = averages.slice_data(ds, domain, "z", 0.6)
-    weight = averages.average_weight(ds, "z")
+    plane = averages.slice_data(ds, domain, normal, 0.6)
+    weight = averages.average_weight(ds, normal, 0.6)
     assert float(plane.mean("rho", weight=weight)) == pytest.approx(expected)
 
 

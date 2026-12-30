@@ -109,7 +109,7 @@ Extracts domain averaged quantities and saves in a pickled Pandas DataFrame.
 
 The default behavior is to perform a full domain average of the quantity, but 2D averages can be extracted over slices specified with a `normal` direction and corresponding `location` keyword. With a diagonal `normal` such as `xz`, the slice is the plane normal to (1, 0, 1) at distance `location` from the origin along the unit normal.
 
-Domain averages are weighted by cell volume, and slices normal to x, y or z by the area each cell covers in the plane, so with mesh refinement every level counts by the space it takes up.
+Domain averages are weighted by cell volume and slice averages by the area of the plane inside each cell, so with mesh refinement every level counts by the space it takes up.
 
 NOTE: If you have EB boundaries in the domain, you should run with flag `--rm_eb` to remove the non-fluid regions from the averages.
 

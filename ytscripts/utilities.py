@@ -502,6 +502,29 @@ def plane_window(left_edge, right_edge, normal, center, across, up):
     )
 
 
+def plane_cell_areas(centers, widths, normal, distance):
+    """Return the area of the plane normal . r = distance inside each of many cells.
+
+    ``centers`` and ``widths`` each hold three arrays, along x, y and z. The unit
+    ``normal`` must point between two axes, as the diagonals of parse_normal do. The
+    plane then cuts a cell in a rectangle: the width of the cell along the third axis,
+    times the length of the line that the plane draws across the other two. Cells that
+    the plane misses, or only touches along an edge, have no area.
+    """
+    first, second = np.flatnonzero(normal)
+    third = 3 - first - second
+    offset = centers[first] * normal[first] + centers[second] * normal[second]
+    offset = np.abs(offset - distance)
+
+    # How far each side of the cell reaches from its center along the normal
+    reach = [abs(normal[axis]) * widths[axis] / 2.0 for axis in (first, second)]
+    # The line has its full length while it joins two opposite sides of the cell, and
+    # shrinks to nothing as the plane moves out over a corner
+    line = np.minimum(2.0 * np.minimum(*reach), reach[0] + reach[1] - offset)
+    line = np.maximum(line, 0.0) / abs(normal[first] * normal[second])
+    return widths[third] * line
+
+
 def plane_center(left_edge, right_edge, normal, distance):
     """Return the point of the plane normal . r = distance nearest the domain center.
 

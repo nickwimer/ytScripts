@@ -58,14 +58,17 @@ def slice_data(ds, data, normal, location):
     return ds.cutting(unit_normal, center, data_source=data)
 
 
-def average_weight(ds, normal=None):
+def average_weight(ds, normal=None, location=None):
     """Return the field that weights an average over the domain or a slice of ds.
 
-    The domain average is weighted by cell volume. A slice normal to an axis is
-    weighted by the area of each cell in its plane, which is the cell volume over the
-    cell width along the normal. The volume itself would favor coarse cells there: a
-    cell twice as wide covers 4 times the area but has 8 times the volume. Diagonal
-    slices are still weighted by volume.
+    The domain average is weighted by cell volume. A slice, taken by slice_data with
+    the same normal and location, is weighted by the area of the plane inside each
+    cell. The volume would favor coarse cells there: a cell twice as wide covers 4
+    times the area but has 8 times the volume.
+
+    For an axis normal the area is the cell volume over the cell width along the
+    normal. A diagonal plane cuts every cell differently, so the area is that of the
+    polygon it cuts out, and a cell that it only clips at a corner counts for little.
 
     The slice weight is added to ds as the field ("index", "slice_weight"). yt lets the
     units of the weight into the average, so the area is given as a volume, of a layer
@@ -73,13 +76,23 @@ def average_weight(ds, normal=None):
     domain.
     """
     volume = ("gas", "cell_volume")
-    if not normal or not utils.is_axis_normal(normal):
+    if not normal:
         return volume
 
-    axis = ds.coordinates.axis_name["xyz".index(normal)]
+    if utils.is_axis_normal(normal):
+        axis = ds.coordinates.axis_name["xyz".index(normal)]
 
-    def _slice_weight(field, data):
-        return data[volume] / data["index", f"d{axis}"].d
+        def _slice_weight(field, data):
+            return data[volume] / data["index", f"d{axis}"].d
+
+    else:
+        unit_normal = utils.parse_normal(normal)
+
+        def _slice_weight(field, data):
+            centers = [data["index", x].to("code_length").d for x in "xyz"]
+            widths = [data["index", f"d{x}"].to("code_length").d for x in "xyz"]
+            areas = utils.plane_cell_areas(centers, widths, unit_normal, location)
+            return data.ds.arr(areas, "code_length**3")
 
     ds.add_field(
         ("index", "slice_weight"),
@@ -170,7 +183,7 @@ def main():
         # Slice the data if requested
         if args["normal"]:
             data = slice_data(ds, data, args["normal"], args["location"])
-        weight = average_weight(ds, args["normal"])
+        weight = average_weight(ds, args["normal"], args["location"])
 
         # Loop over the specified variables
         tmp_data = {}

@@ -148,6 +148,28 @@ def test_plane_window_is_where_the_plane_cuts_the_box():
         utils.plane_window(lo, hi, normal, [5.0, 0.0, 5.0], across, up)
 
 
+@pytest.mark.parametrize("name", ["xy", "x-y", "xz", "z-x", "yz", "y-z"])
+def test_plane_cell_areas_match_the_cut_through_each_cell(name):
+    normal, across, up = utils.slice_basis(name)
+    rng = np.random.default_rng(0)
+    centers = rng.uniform(-1, 1, (3, 200))
+    widths = rng.uniform(0.05, 2, (3, 200))
+    areas = utils.plane_cell_areas(centers, widths, normal, 0.3)
+
+    expected = []
+    for center, width in zip(centers.T, widths.T):
+        lo, hi = center - width / 2, center + width / 2
+        try:
+            # The cut is a rectangle with its sides along across and up
+            window = utils.plane_window(lo, hi, normal, 0.3 * normal, across, up)
+            expected.append(np.prod(np.diff(window)))
+        except ValueError:
+            expected.append(0.0)
+    np.testing.assert_allclose(areas, expected, atol=1e-12)
+    # The plane cuts some of the cells and misses others
+    assert 20 < np.count_nonzero(areas) < 180
+
+
 def test_plane_center_is_on_the_plane():
     lo, hi = (0.0, 0.0, 0.0), (1.0, 2.0, 3.0)
     normal = utils.parse_normal("xz")
