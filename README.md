@@ -111,6 +111,8 @@ The default behavior is to perform a full domain average of the quantity, but 2D
 
 Domain averages are weighted by cell volume and slice averages by the area of the plane inside each cell, so with mesh refinement every level counts by the space it takes up.
 
+A slice normal to x, y or z can lie exactly on a face between cells, as the middle of the domain usually does. It is then averaged over the cells on both sides, or on the one side there is at the edge of the domain. Earlier versions left the choice of cells to yt, where rounding decides between one side, both and neither, so averages they saved at such a location can differ. That includes data with a single level: the average changes where yt took one side, and stays the same where it took both.
+
 NOTE: If you have EB boundaries in the domain, you should run with flag `--rm_eb` to remove the non-fluid regions from the averages.
 
 Ex: `python data_extraction/extract_averages.py --datapath DIR/ --pname plt00001 plt00002 --name NAME --fields mag_vort`

@@ -4,6 +4,7 @@ import os
 import sys
 import time
 
+import numpy as np
 import pandas as pd
 import yt
 
@@ -37,6 +38,33 @@ def get_args(parser):
 
     # Return the parsed arguments
     return args
+
+
+def slice_locations(ds, normal, location):
+    """Return where to slice ds for an average over the plane at location.
+
+    This is location itself, unless the plane lies on a face between two layers of the
+    finest cells. yt takes the cells that reach across the plane, and there rounding
+    decides which ones do: the layer above, the layer below, both or neither, and with
+    mesh refinement not the same ones all along the plane. So this gives a location on
+    each side of the face instead. Half a finest cell away from it, a slice takes every
+    cell that touches the plane from that side, whatever its level.
+
+    Diagonal planes need no second slice: the cells they only touch have no area.
+    """
+    if not utils.is_axis_normal(normal):
+        return [location]
+
+    axis = "xyz".index(normal)
+    left_edge = utils.code_length_values(ds, ds.domain_left_edge)[axis]
+    finest_grid = ds.index.select_grids(ds.index.max_level)[0]
+    width = utils.code_length_values(ds, finest_grid.dds)[axis]
+
+    cells = (location - left_edge) / width
+    face = round(cells)
+    if abs(cells - face) > 1e-6:
+        return [location]
+    return [left_edge + (face + side) * width for side in (-0.5, 0.5)]
 
 
 def slice_data(ds, data, normal, location):
@@ -115,6 +143,30 @@ def field_average(data, field, weight):
     return average.to(data.ds.field_info[field].units)
 
 
+def average_parts(parts, fields, weight):
+    """Return the weighted average of each field over all parts together.
+
+    The parts are the domain, one slice, or the slices on both sides of a cell face. Two
+    slices count by their areas: with --rm_eb one can hold less fluid than the other, or
+    none, and past the edge of the domain there are no cells at all.
+
+    A coarse cell that reaches across the plane is in both slices and counts in both.
+    This is why they stay apart: joined by ds.union, it would count only once.
+    """
+    if len(parts) == 1:
+        return [field_average(parts[0], field, weight) for field in fields]
+
+    # Finish one slice before the next: yt searches for the cells again at every change
+    total_area = 0.0
+    totals = np.zeros(len(fields))
+    for part in parts:
+        area = float(part.sum(weight))
+        if area > 0:
+            total_area += area
+            totals += [area * float(field_average(part, f, weight)) for f in fields]
+    return totals / total_area
+
+
 def main():
     # Parse the input arguments
     parser = get_parser()
@@ -191,17 +243,19 @@ def main():
         else:
             data = all_data
 
-        # Slice the data if requested
+        # Slice the data if requested, on both sides if the plane is a cell face
+        parts = [data]
         if args["normal"]:
-            data = slice_data(ds, data, args["normal"], args["location"])
+            parts = [
+                slice_data(ds, data, args["normal"], location)
+                for location in slice_locations(ds, args["normal"], args["location"])
+            ]
         weight = average_weight(ds, args["normal"], args["location"])
 
-        # Loop over the specified variables
-        tmp_data = {}
-        for field in args["fields"]:
-            tmp_data[field] = field_average(data, ("boxlib", field), weight)
-
-        sto.result = tmp_data
+        # Average the specified variables
+        fields = [("boxlib", field) for field in args["fields"]]
+        averages = average_parts(parts, fields, weight)
+        sto.result = dict(zip(args["fields"], averages))
 
     if yt.is_root():
         # Convert into a pandas dataframe for storage

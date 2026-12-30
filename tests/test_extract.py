@@ -560,6 +560,105 @@ def test_averages_are_saved_in_the_units_of_the_field(run_averages, options):
     assert [float(saved[name].iloc[0]) for name in units] == pytest.approx([1.2] * 3)
 
 
+# Each axis has 16 of the finest cells, of its own width
+FACE_BBOX = {"x": (0.0, 0.8), "y": (0.1, 1.3), "z": (-0.6, 1.0)}
+
+
+@pytest.fixture(scope="module")
+def face_ds():
+    """Return a two level dataset whose cell faces are at decimals that floats round.
+
+    The fine grid holds the finest cells 4 to 12 along each axis, so it covers a quarter
+    of every plane that cuts it.
+    """
+    left, right = np.array(list(FACE_BBOX.values())).T
+    width = (right - left) / 16
+    grids = [
+        {
+            "level": level,
+            "left_edge": left + first * width,
+            "right_edge": left + last * width,
+            "dimensions": [8] * 3,
+            "unity": (np.ones((8, 8, 8)), ""),
+        }
+        for level, first, last in [(0, 0, 16), (1, 4, 12)]
+    ]
+    return yt.load_amr_grids(
+        grids, [8] * 3, length_unit="cm", bbox=np.array([left, right]).T
+    )
+
+
+def test_slice_locations(face_ds):
+    """The finest cells are 0.1 wide along z, which starts at -0.6."""
+    # On a face, or within a millionth of a cell of one
+    for location in (0.2, 0.2 + 5e-8, 0.2 - 5e-8):
+        both_sides = averages.slice_locations(face_ds, "z", location)
+        assert both_sides == pytest.approx([0.15, 0.25])
+
+    for location in (0.23, 0.2 + 5e-7, 0.2 - 5e-7):
+        assert averages.slice_locations(face_ds, "z", location) == [location]
+    assert averages.slice_locations(face_ds, "xz", 0.2) == [0.2]
+
+
+@pytest.mark.parametrize("normal", ["x", "y", "z"])
+@pytest.mark.parametrize(
+    "face, fine_share, offset",
+    [
+        (2, 0, 0),
+        # The lower side of the fine grid: coarse cells below it, fine ones above
+        (4, 1 / 8, -1 / 16),
+        # Inside the fine grid: a face of both levels, then one of the fine level only,
+        # where the coarse cells around the fine grid reach across the plane
+        (6, 1 / 4, 0),
+        (7, 1 / 4, 0),
+        (12, 1 / 8, 1 / 16),
+        # The upper edge of the domain, with cells below it only
+        (16, 0, -1),
+    ],
+)
+def test_slice_on_a_cell_face_is_averaged_over_both_sides(
+    face_ds, run_averages, normal, face, fine_share, offset
+):
+    """There yt alone takes one side, all or part of both, part of one, or nothing.
+
+    The mean level is the share of the fine grid. The mean position is where the plane
+    is, unless the cells on its two sides differ: it is then offset by some share of the
+    width of the finest cells.
+    """
+    left, right = FACE_BBOX[normal]
+    width = (right - left) / 16
+    location = left + face * width
+    fields = {
+        "level": (lambda field, data: data["index", "grid_level"], ""),
+        "position": (lambda field, data: data["index", normal], "code_length"),
+    }
+    options = ["--normal", normal, "--location", f"{location:.6g}"]
+    saved = run_averages(face_ds, fields, ["--fields", *fields, *options])
+    assert float(saved["level"].iloc[0]) == pytest.approx(fine_share)
+    assert float(saved["position"].iloc[0]) == pytest.approx(location + offset * width)
+
+
+@pytest.mark.parametrize("body_width, fine_share", [(0.8, 1 / 4), (0.2, 2 / 7)])
+def test_body_on_one_side_of_a_cell_face(face_ds, run_averages, body_width, fine_share):
+    """--rm_eb leaves a body out above y = 0.7, over all of x or its first quarter.
+
+    Below the plane the fine grid covers 1/4. Above it there is no fluid, or 3/4 of the
+    plane with the same fine cells, so 2/4 out of 7/4 for both sides together.
+    """
+
+    def vfrac(field, data):
+        body = (data["index", "y"].d > 0.7) & (data["index", "x"].d < body_width)
+        return np.where(body, 0.0, 1.0)
+
+    fields = {
+        "level": (lambda field, data: data["index", "grid_level"], ""),
+        "vfrac": (vfrac, ""),
+    }
+    options = ["--rm_eb", "--normal", "y", "--location", "0.7"]
+    saved = run_averages(face_ds, fields, ["--fields", "level", *options])
+    assert float(saved["level"].iloc[0]) == pytest.approx(fine_share)
+
+
 @pytest.mark.parametrize("do_yt", [False, True])
 def test_threshold_extraction_keeps_each_location_once(amr_ds, tmp_path, do_yt):
     ds_attributes = utils.get_attributes(amr_ds)
