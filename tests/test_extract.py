@@ -208,7 +208,7 @@ def test_diagonal_slice_extraction(position_ds):
 def test_diagonal_slice_average(position_ds):
     data = position_ds.all_data()
     plane = averages.slice_data(position_ds, data, "xz", 2.0 * R)
-    weight = ("index", "cell_volume")
+    weight = averages.average_weight(position_ds, "xz")
     assert float(plane.mean("unity", weight=weight)) == pytest.approx(1.0)
     # x + z is about 2 on the plane, and y covers its whole range
     assert float(plane.mean("pos_y", weight=weight)) == pytest.approx(1.0)
@@ -395,6 +395,52 @@ def amr_ds():
     return yt.load_amr_grids(
         grids, [8, 8, 8], length_unit="cm", bbox=np.array([[0.0, 1.0]] * 3)
     )
+
+
+@pytest.mark.parametrize("normal", ["x", "y", "z"])
+def test_slice_average_counts_each_level_by_its_area(amr_ds, normal):
+    """The fine grid covers a quarter of the plane, so the mean level there is 1/4."""
+    plane = averages.slice_data(amr_ds, amr_ds.all_data(), normal, 0.4)
+    level = ("index", "grid_level")
+    weight = averages.average_weight(amr_ds, normal)
+    assert float(plane.mean(level, weight=weight)) == pytest.approx(0.25)
+
+    # Weighted by volume, the coarse cells would count twice as much as they should
+    volume = averages.average_weight(amr_ds)
+    assert float(plane.mean(level, weight=volume)) == pytest.approx(1 / 7)
+    # which is right over the domain, where the fine grid fills 1/8 of the volume
+    domain = amr_ds.all_data()
+    assert float(domain.mean(level, weight=volume)) == pytest.approx(1 / 8)
+
+
+def test_axis_slice_average_of_one_level_is_not_changed(position_ds):
+    """Cells of one size have the same share of the area as of the volume."""
+    plane = averages.slice_data(position_ds, position_ds.all_data(), "x", 0.6)
+    weight = averages.average_weight(position_ds, "x")
+    volume = averages.average_weight(position_ds)
+    for field in ("pos_x", "pos_y", "pos_z"):
+        assert float(plane.mean(field, weight=weight)) == pytest.approx(
+            float(plane.mean(field, weight=volume)), rel=1e-12
+        )
+
+
+def test_slice_average_has_the_units_of_the_domain_average():
+    """The average of a density depends on the units of the weight.
+
+    yt gives cell volumes in cm**3, and with --SI a code_length is 1 m. A weight in
+    other units would change the average by some power of 100.
+    """
+    ds = yt.load_uniform_grid(
+        {"rho": (np.full((4, 4, 4), 1.2), "code_mass/code_length**3")},
+        (4, 4, 4),
+        length_unit="m",
+        mass_unit="kg",
+    )
+    domain = ds.all_data()
+    expected = float(domain.mean("rho", weight=averages.average_weight(ds)))
+    plane = averages.slice_data(ds, domain, "z", 0.6)
+    weight = averages.average_weight(ds, "z")
+    assert float(plane.mean("rho", weight=weight)) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("do_yt", [False, True])

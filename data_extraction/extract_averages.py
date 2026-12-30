@@ -58,6 +58,39 @@ def slice_data(ds, data, normal, location):
     return ds.cutting(unit_normal, center, data_source=data)
 
 
+def average_weight(ds, normal=None):
+    """Return the field that weights an average over the domain or a slice of ds.
+
+    The domain average is weighted by cell volume. A slice normal to an axis is
+    weighted by the area of each cell in its plane, which is the cell volume over the
+    cell width along the normal. The volume itself would favor coarse cells there: a
+    cell twice as wide covers 4 times the area but has 8 times the volume. Diagonal
+    slices are still weighted by volume.
+
+    The slice weight is added to ds as the field ("index", "slice_weight"). yt lets the
+    units of the weight into the average, so the area is given as a volume, of a layer
+    one code_length thick. Averages then have the same units over a slice as over the
+    domain.
+    """
+    volume = ("gas", "cell_volume")
+    if not normal or not utils.is_axis_normal(normal):
+        return volume
+
+    axis = ds.coordinates.axis_name["xyz".index(normal)]
+
+    def _slice_weight(field, data):
+        return data[volume] / data["index", f"d{axis}"].d
+
+    ds.add_field(
+        ("index", "slice_weight"),
+        function=_slice_weight,
+        sampling_type="cell",
+        units=ds.field_info[volume].units,
+        force_override=True,
+    )
+    return ("index", "slice_weight")
+
+
 def main():
     # Parse the input arguments
     parser = get_parser()
@@ -137,13 +170,12 @@ def main():
         # Slice the data if requested
         if args["normal"]:
             data = slice_data(ds, data, args["normal"], args["location"])
+        weight = average_weight(ds, args["normal"])
 
         # Loop over the specified variables
         tmp_data = {}
         for field in args["fields"]:
-            tmp_data[field] = data.mean(
-                ("boxlib", field), weight=("boxlib", "cell_volume")
-            )
+            tmp_data[field] = data.mean(("boxlib", field), weight=weight)
 
         sto.result = tmp_data
 
