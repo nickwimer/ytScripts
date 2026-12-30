@@ -462,6 +462,55 @@ def test_slice_average_has_the_units_of_the_domain_average(normal):
     assert float(plane.mean("rho", weight=weight)) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    "options, fine_share",
+    [
+        ([], 1 / 8),
+        (["--normal", "z", "--location", "0.4"], 1 / 4),
+        (["--normal", "xz", "--location", str(0.9 * R)], 2 / 9),
+        # Without x < 1/4, which is all coarse
+        (["--rm_eb"], 1 / 6),
+        (["--rm_eb", "--normal", "z", "--location", "0.4"], 1 / 3),
+        (["--rm_eb", "--normal", "xz", "--location", str(0.9 * R)], 4 / 13),
+    ],
+)
+def test_averages_script_over_domain_and_slices(
+    amr_ds, tmp_path, monkeypatch, options, fine_share
+):
+    """The mean level the script saves is the share of the fine grid."""
+    # The script reads AMReX plotfiles, whose fields yt calls ("boxlib", name)
+    monkeypatch.setattr(amr_ds, "fluid_types", (*amr_ds.fluid_types, "boxlib"))
+    fields = {
+        "level": lambda field, data: data["index", "grid_level"],
+        "vfrac": lambda field, data: np.where(data["index", "x"].d < 0.25, 0.0, 1.0),
+    }
+    for name, function in fields.items():
+        amr_ds.add_field(
+            ("boxlib", name),
+            function=function,
+            sampling_type="cell",
+            units="",
+            force_override=True,
+        )
+    monkeypatch.setattr(
+        utils, "load_dataseries", lambda **kwargs: (yt.DatasetSeries([amr_ds]), {})
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "extract_averages.py",
+            *DATA,
+            *("--fields", "level", "--name", "averages"),
+            *("--outpath", str(tmp_path)),
+            *options,
+        ],
+    )
+    averages.main()
+    saved = pd.read_pickle(tmp_path / "averages.pkl")
+    assert list(saved.columns) == ["time", "level"]
+    assert float(saved["level"].iloc[0]) == pytest.approx(fine_share)
+
+
 @pytest.mark.parametrize("do_yt", [False, True])
 def test_threshold_extraction_keeps_each_location_once(amr_ds, tmp_path, do_yt):
     ds_attributes = utils.get_attributes(amr_ds)
