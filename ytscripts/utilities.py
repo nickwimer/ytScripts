@@ -564,6 +564,13 @@ def pixels_along(direction, finest_dxyz, length):
     return max(1, int(np.ceil(length / min(sizes) - 1e-6)))
 
 
+def unit_label(units):
+    """Return the units for a label, or an empty string if there are none."""
+    if units in (None, "", "dimensionless"):
+        return ""
+    return f" ({units})"
+
+
 def get_fig_aspect_ratio(xlen, ylen, base=5):
     """Get the aspect ratio to fit the data."""
 

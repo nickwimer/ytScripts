@@ -149,8 +149,10 @@ def main():
         else:
             ax.set_aspect("equal")
 
+        # Name the field and the units it was saved in
+        units = str(getattr(slices[args["field"]], "units", ""))
+        fig.colorbar(im, ax=ax, label=f"""{args["field"]}{utils.unit_label(units)}""")
         fig.tight_layout()
-        fig.colorbar(im, ax=ax)
 
         fig.savefig(
             os.path.join(

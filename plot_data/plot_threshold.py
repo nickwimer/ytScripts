@@ -11,7 +11,7 @@ from matplotlib.colors import LogNorm, Normalize
 from matplotlib.ticker import MaxNLocator
 
 sys.path.append(os.path.abspath(os.path.join(sys.argv[0], "../../")))
-import ytscripts.utilities as utils  # noqa: E402, F401 (registers the yt colormaps)
+import ytscripts.utilities as utils  # noqa: E402 (registers the yt colormaps)
 import ytscripts.ytargs as ytargs  # noqa: E402
 
 
@@ -114,13 +114,6 @@ def color_norm(values, fbounds=None, plot_log=False):
     return Normalize(vmin=vmin, vmax=vmax)
 
 
-def unit_label(units):
-    """Return the units for a label, or an empty string if there are none."""
-    if units in (None, "", "dimensionless"):
-        return ""
-    return f" ({units})"
-
-
 def plot_threshold(df, field, args):
     """Make the 3D figure of the cells and return it."""
     attrs = df.attrs
@@ -159,7 +152,7 @@ def plot_threshold(df, field, args):
     ax.view_init(elev=args["view"][0], azim=args["view"][1], vertical_axis=args["up"])
 
     for setter, axis in zip((ax.set_xlabel, ax.set_ylabel, ax.set_zlabel), "xyz"):
-        setter(f"{axis}{unit_label(units.get(axis))}")
+        setter(f"{axis}{utils.unit_label(units.get(axis))}")
     # Fewer ticks so the labels do not run into each other
     for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
         axis.set_major_locator(MaxNLocator(nbins=5))
@@ -173,7 +166,7 @@ def plot_threshold(df, field, args):
     ax.set_title(title)
 
     cbar = fig.colorbar(im, ax=ax, shrink=0.6, pad=0.1)
-    cbar.set_label(f"{field}{unit_label(units.get(field))}")
+    cbar.set_label(f"{field}{utils.unit_label(units.get(field))}")
 
     return fig
 

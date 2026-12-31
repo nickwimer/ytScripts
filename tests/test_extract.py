@@ -467,6 +467,40 @@ def test_si_lines(si_plotfile, extract_si, normal, coords, field, cgs_units, si_
         np.testing.assert_allclose(si[0.5], fields[field][3, :, 5])
 
 
+@pytest.mark.parametrize(
+    "options, label",
+    [
+        (["density"], "density (g/cm**3)"),
+        (["density", "--SI"], "density (kg/m**3)"),
+        (["density", "--SI", "--gradient", "x"], "density_gradient_x (kg/m**4)"),
+        (["temp", "--SI"], "temp"),
+    ],
+)
+def test_plot_slices_labels_the_colorbar(
+    extract_si, tmp_path, monkeypatch, options, label
+):
+    where = ("--normal", "z", "--min", "0.1375", "--max", "0.1375", "--num_slices", "1")
+    saved = extract_si(extract_slices, "--field", *options, *where)
+
+    matplotlib.use("Agg")
+    figures = []
+    monkeypatch.setattr(
+        "matplotlib.figure.Figure.savefig", lambda fig, *_, **__: figures.append(fig)
+    )
+    paths = ("--datapath", str(saved.parent), "--outpath", str(tmp_path))
+    # A small image with long tick labels leaves little room beside the colorbar
+    view = ("--pbox", "0", "0", "0.1", "0.05", "--fbounds", "-20000", "20000")
+    options = ("--field", label.split()[0], *view)
+    monkeypatch.setattr("sys.argv", ["plot_slices.py", *paths, *options])
+    plot_slices.main()
+
+    (fig,) = figures
+    fig.draw_without_rendering()
+    colorbar_label = fig.axes[-1].yaxis.label
+    assert colorbar_label.get_text() == label
+    assert colorbar_label.get_window_extent().x1 <= fig.bbox.x1
+
+
 def test_threshold_mask_keeps_finest_cells_inside_the_band():
     values = np.array([0.5, 2.0, 3.0, 5.0, 2.5])
     child_mask = np.array([True, True, False, True, True])

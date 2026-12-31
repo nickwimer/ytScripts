@@ -191,6 +191,8 @@ Ex: `python plot_data/plot_slices.py --datapath outdata/ --field magvort`
 
 where `outdata` is the directory containing the list of `.npz` files. These images will automatically be saved in `imgpath`.
 
+The colorbar shows the name of the field and the unit it was saved in, such as `density (kg/m**3)`, and `--fbounds` takes values in that unit.
+
 Diagonal slices from `extract_slices.py --normal xz` are drawn with the directions saved with them, e.g. (x − z)/√2 across and y up, at their positions along those directions; `--pbox` takes positions along them too.
 
 `python plot_data/plot_slices.py --help` for full list of arguments.
