@@ -208,14 +208,14 @@ def test_diagonal_slice_extraction(position_ds):
 def test_diagonal_slice_average(position_ds):
     data = position_ds.all_data()
     plane = averages.slice_data(position_ds, data, "xz", 2.0 * R)
-    weight = ("index", "cell_volume")
+    weight = averages.average_weight(position_ds, "xz", 2.0 * R)
     assert float(plane.mean("unity", weight=weight)) == pytest.approx(1.0)
-    # x + z is about 2 on the plane, and y covers its whole range
+    # x + z is 2 on the plane, and y covers its whole range
     assert float(plane.mean("pos_y", weight=weight)) == pytest.approx(1.0)
     x_plus_z = float(plane.mean("pos_x", weight=weight)) + float(
         plane.mean("pos_z", weight=weight)
     )
-    assert x_plus_z == pytest.approx(2.0, abs=0.2)
+    assert x_plus_z == pytest.approx(2.0)
 
     # An axis normal is a plain slice
     plane = averages.slice_data(position_ds, data, "x", 0.6)
@@ -395,6 +395,120 @@ def amr_ds():
     return yt.load_amr_grids(
         grids, [8, 8, 8], length_unit="cm", bbox=np.array([[0.0, 1.0]] * 3)
     )
+
+
+@pytest.mark.parametrize("normal", ["x", "y", "z"])
+def test_slice_average_counts_each_level_by_its_area(amr_ds, normal):
+    """The fine grid covers a quarter of the plane, so the mean level there is 1/4."""
+    plane = averages.slice_data(amr_ds, amr_ds.all_data(), normal, 0.4)
+    level = ("index", "grid_level")
+    weight = averages.average_weight(amr_ds, normal)
+    assert float(plane.mean(level, weight=weight)) == pytest.approx(0.25)
+
+    # Weighted by volume, the coarse cells would count twice as much as they should
+    volume = averages.average_weight(amr_ds)
+    assert float(plane.mean(level, weight=volume)) == pytest.approx(1 / 7)
+    # which is right over the domain, where the fine grid fills 1/8 of the volume
+    domain = amr_ds.all_data()
+    assert float(domain.mean(level, weight=volume)) == pytest.approx(1 / 8)
+
+
+@pytest.mark.parametrize("distance", [0.0, 0.03, 1 / 16, 0.2, 0.3])
+@pytest.mark.parametrize("normal", ["xz", "x-z", "xy", "y-z"])
+def test_diagonal_slice_average_counts_each_cell_by_its_cut(amr_ds, normal, distance):
+    """Planes such as x + z = 1 - distance, or x - z = -distance for a signed normal.
+
+    In x they are 1 - distance long, with 1/2 - distance of that in the fine grid, which
+    also covers half of the third axis. The distances put the plane through the corners
+    of all cells, of none, and of the fine cells only.
+    """
+    middle = 0.0 if "-" in normal else 1.0
+    location = (middle - distance) * R
+    plane = averages.slice_data(amr_ds, amr_ds.all_data(), normal, location)
+    weight = averages.average_weight(amr_ds, normal, location)
+    fine_share = 0.5 * (0.5 - distance) / (1.0 - distance)
+    level = ("index", "grid_level")
+    assert float(plane.mean(level, weight=weight)) == pytest.approx(fine_share)
+
+
+def test_axis_slice_average_of_one_level_is_not_changed(position_ds):
+    """Cells of one size have the same share of the area as of the volume."""
+    plane = averages.slice_data(position_ds, position_ds.all_data(), "x", 0.6)
+    weight = averages.average_weight(position_ds, "x")
+    volume = averages.average_weight(position_ds)
+    for field in ("pos_x", "pos_y", "pos_z"):
+        assert float(plane.mean(field, weight=weight)) == pytest.approx(
+            float(plane.mean(field, weight=volume)), rel=1e-12
+        )
+
+
+@pytest.mark.parametrize("normal", ["z", "xz"])
+def test_slice_average_has_the_units_of_the_domain_average(normal):
+    """The average of a density depends on the units of the weight.
+
+    yt gives cell volumes in cm**3, and with --SI a code_length is 1 m. A weight in
+    other units would change the average by some power of 100.
+    """
+    ds = yt.load_uniform_grid(
+        {"rho": (np.full((4, 4, 4), 1.2), "code_mass/code_length**3")},
+        (4, 4, 4),
+        length_unit="m",
+        mass_unit="kg",
+    )
+    domain = ds.all_data()
+    expected = float(domain.mean("rho", weight=averages.average_weight(ds)))
+    plane = averages.slice_data(ds, domain, normal, 0.6)
+    weight = averages.average_weight(ds, normal, 0.6)
+    assert float(plane.mean("rho", weight=weight)) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "options, fine_share",
+    [
+        ([], 1 / 8),
+        (["--normal", "z", "--location", "0.4"], 1 / 4),
+        (["--normal", "xz", "--location", str(0.9 * R)], 2 / 9),
+        # Without x < 1/4, which is all coarse
+        (["--rm_eb"], 1 / 6),
+        (["--rm_eb", "--normal", "z", "--location", "0.4"], 1 / 3),
+        (["--rm_eb", "--normal", "xz", "--location", str(0.9 * R)], 4 / 13),
+    ],
+)
+def test_averages_script_over_domain_and_slices(
+    amr_ds, tmp_path, monkeypatch, options, fine_share
+):
+    """The mean level the script saves is the share of the fine grid."""
+    # The script reads AMReX plotfiles, whose fields yt calls ("boxlib", name)
+    monkeypatch.setattr(amr_ds, "fluid_types", (*amr_ds.fluid_types, "boxlib"))
+    fields = {
+        "level": lambda field, data: data["index", "grid_level"],
+        "vfrac": lambda field, data: np.where(data["index", "x"].d < 0.25, 0.0, 1.0),
+    }
+    for name, function in fields.items():
+        amr_ds.add_field(
+            ("boxlib", name),
+            function=function,
+            sampling_type="cell",
+            units="",
+            force_override=True,
+        )
+    monkeypatch.setattr(
+        utils, "load_dataseries", lambda **kwargs: (yt.DatasetSeries([amr_ds]), {})
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "extract_averages.py",
+            *DATA,
+            *("--fields", "level", "--name", "averages"),
+            *("--outpath", str(tmp_path)),
+            *options,
+        ],
+    )
+    averages.main()
+    saved = pd.read_pickle(tmp_path / "averages.pkl")
+    assert list(saved.columns) == ["time", "level"]
+    assert float(saved["level"].iloc[0]) == pytest.approx(fine_share)
 
 
 @pytest.mark.parametrize("do_yt", [False, True])
