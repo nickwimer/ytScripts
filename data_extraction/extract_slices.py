@@ -144,6 +144,10 @@ def main():
     utils.enable_parallelism(no_mpi=args["no_mpi"])
     for ds in ts.piter(dynamic=True):
 
+        # The plotfile is in SI units, which yt does not apply to every field
+        if args["SI"]:
+            utils.read_as_si(ds)
+
         if args["field"]:
             vis_field = args["field"]
         else:
@@ -209,6 +213,10 @@ def main():
             slices = {}
             slices[vis_field] = frb[vis_field]
             fields = vis_field
+
+            # yt returns cgs units, whatever those of the plotfile
+            if args["SI"]:
+                slices[vis_field] = utils.to_si(slices[vis_field])
 
             # Save the slice to the output directory
             np.savez(

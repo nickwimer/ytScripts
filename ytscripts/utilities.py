@@ -318,6 +318,31 @@ def get_attributes(ds):
     return ds_dict
 
 
+def to_si(values):
+    """Convert an array or quantity from yt to SI units, such as kg/m**3 for a density.
+
+    A rate stays in 1/s. in_mks() calls that Hz, which is odd for a velocity gradient.
+    """
+    si_values = values.in_mks()
+    return values.to("1/s") if str(si_values.units) == "Hz" else si_values
+
+
+def read_as_si(ds):
+    """Make yt take every field in a plotfile for SI, once it is loaded with --SI.
+
+    The units_override of --SI only reaches the fields that yt gives in code units, such
+    as density. yt takes velocities for cm/s in any case, so those in m/s are labelled
+    wrongly, and what yt works out from them is wrong: their gradients are 100 times too
+    small.
+
+    Call this before reading a field or adding gradient fields.
+    """
+    for name in ds.field_list:
+        field = ds.field_info[name]
+        field.units = str(to_si(ds.quan(1.0, field.units)).units)
+        field.output_units = field.units
+
+
 AXIS_VECTORS = {
     "x": np.array([1.0, 0.0, 0.0]),
     "y": np.array([0.0, 1.0, 0.0]),
@@ -560,6 +585,13 @@ def pixels_along(direction, finest_dxyz, length):
     direction = np.asarray(direction, dtype=np.float64)
     sizes = [float(dx) for dx, part in zip(finest_dxyz, direction) if abs(part) > 1e-8]
     return max(1, int(np.ceil(length / min(sizes) - 1e-6)))
+
+
+def unit_label(units):
+    """Return the units for a label, or an empty string if there are none."""
+    if units in (None, "", "dimensionless"):
+        return ""
+    return f" ({units})"
 
 
 def get_fig_aspect_ratio(xlen, ylen, base=5):

@@ -101,6 +101,10 @@ This will extract all plot files contained in directory `DATA_DIR/` for the fiel
 
 These slices will be saved in `outdata/slices/` with the following variables: `fcoords`, `normal`, `iloc`, `fields`, `slices`, and `ds_attributes` which contains all attributes specified in `utilities.py/get_attributes()`. Diagonal slices also hold `normal_vector`, `across` and `up` (unit vectors), `center` (the middle of the image), `bounds` (across_min, across_max, up_min, up_max: where the image edges sit along `across` and `up`, such as (x − z)/√2 and y for `xz`) and the axis `labels`.
 
+yt takes the numbers in a plotfile for cgs units, which is right for PeleC. For plotfiles in SI units, such as those of PeleLMeX, add `--SI`: the slices are then saved in SI units, with density in kg/m³, velocities in m/s and gradients per m. The unit is kept with the values, in `slices[field].units`. A field that yt knows no unit for, such as `temp`, has the plotfile's numbers and no unit.
+
+NOTE: Slices saved with `--SI` by earlier versions are not in SI units, so do not mix them with new ones. Their density is in g/cm³, 1000 times smaller than in kg/m³. Their velocities are in m/s but labelled cm/s, and gradients of velocities are 100 times too small.
+
 `python data_extraction/extract_slices.py --help` for full list of arguments.
 
 ## extract_averages.py
@@ -177,6 +181,8 @@ For a diagonal line, `--normal` takes a pair of axes as for [slice_plot.py](#sli
 
 Saves a pickle file of a Pandas DataFrame under `outdata/lines` (or `--outpath`), indexed by position along the line with one column per time. With AMR the cells along the line can change over time, so the index holds every position seen and a time has NaN where it has no cell; `df.interpolate(method="index")` fills those in if needed. The field, coordinates and units are kept in `df.attrs`.
 
+For plotfiles in SI units, such as those of PeleLMeX, add `--SI`: positions are then saved in m and the field in SI units, as for [extract_slices.py](#extract_slicespy). Without it they are in cm and cgs units. Lines saved with `--SI` by earlier versions have their positions in cm and their field in the same units as those slices.
+
 # Scripts for plotting extracted data
 
 Scripts for plotting data that was previously extracted using files under `data_extraction/`
@@ -188,6 +194,8 @@ This will load in the NumPy data structures contained in the input path and make
 Ex: `python plot_data/plot_slices.py --datapath outdata/ --field magvort`
 
 where `outdata` is the directory containing the list of `.npz` files. These images will automatically be saved in `imgpath`.
+
+The colorbar shows the name of the field and the unit it was saved in, such as `density (kg/m**3)`, and `--fbounds` takes values in that unit.
 
 Diagonal slices from `extract_slices.py --normal xz` are drawn with the directions saved with them, e.g. (x − z)/√2 across and y up, at their positions along those directions; `--pbox` takes positions along them too.
 

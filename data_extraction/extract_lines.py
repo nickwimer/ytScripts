@@ -188,6 +188,10 @@ def main():
     for sto, ds in ts.piter(storage=lines, dynamic=True):
         sto.result_id = float(ds.current_time)
 
+        # The plotfile is in SI units, which yt does not apply to every field
+        if args["SI"]:
+            utils.read_as_si(ds)
+
         # Filter out the EB regions
         if args["rm_eb"]:
             data_source = ds.cut_region(
@@ -201,6 +205,10 @@ def main():
             ds, args["normal"], args["coords"], data_source=data_source
         )
         values = ray[args["field"]]
+
+        # yt returns cgs units, whatever those of the plotfile
+        if args["SI"]:
+            positions, values = utils.to_si(positions), utils.to_si(values)
 
         # Send the units with the data, since under MPI the root does no work
         units = {"position": str(positions.units), "field": str(values.units)}

@@ -327,6 +327,180 @@ def test_plot_a_diagonal_slice(position_ds, tmp_path, monkeypatch):
     assert (outpath / "pos_y_xz1.4142_0.png").exists()
 
 
+def write_plotfile(folder, fields, right_edge):
+    """Write an AMReX plotfile of one grid, from fields of shape (nx, ny, nz)."""
+    dims = next(iter(fields.values())).shape
+    box = "((0,0,0) ({},{},{}) (0,0,0))".format(*(n - 1 for n in dims))
+    widths = [edge / n for edge, n in zip(right_edge, dims)]
+    header = [
+        *("HyperCLaw-V1.1", len(fields), *fields),
+        # Dimensions, time, finest level and the domain
+        *(3, 0.5, 0, "0 0 0", "{} {} {}".format(*right_edge), "", box),
+        # Step, cell widths, coordinates and boundary, then the grids of level 0
+        *(0, "{} {} {}".format(*widths), 0, 0, "0 1 0.5", 0),
+        *(f"0 {edge}" for edge in right_edge),
+        *("Level_0/Cell", ""),
+    ]
+    cells = [1, 1, len(fields), 0, "(1 0", box, ")", 1, "FabOnDisk: Cell_D_00000 0", ""]
+    real = "((8, (64 11 52 0 1 12 0 1023)),(8, (8 7 6 5 4 3 2 1)))"
+    data = np.stack(list(fields.values()), axis=-1).astype("<f8")
+
+    level = folder / "Level_0"
+    level.mkdir(parents=True)
+    (folder / "Header").write_text("\n".join(map(str, header)))
+    (level / "Cell_H").write_text("\n".join(map(str, cells)))
+    (level / "Cell_D_00000").write_bytes(
+        f"FAB {real}{box} {len(fields)}\n".encode() + data.tobytes(order="F")
+    )
+
+
+@pytest.fixture(scope="module")
+def si_plotfile(tmp_path_factory):
+    """Write a plotfile in SI units, as PeleLMeX does: kg/m**3 and m/s in a box in m.
+
+    Returns the folder it is in, its fields and the positions of its cells.
+    """
+    edges, dims = (0.1, 0.2, 0.3), (8, 10, 12)
+    centers = [(np.arange(n) + 0.5) * edge / n for edge, n in zip(edges, dims)]
+    x, y, z = np.meshgrid(*centers, indexing="ij")
+    fields = {
+        "density": 1.2 - 3.0 * x + y - 0.5 * z,
+        "temp": 300.0 + 1000.0 * x + 500.0 * y + 100.0 * z,
+        "x_velocity": 0.5 - 2.0 * y,
+        "y_velocity": 4.0 + 30.0 * x + 10.0 * y,
+        "z_velocity": 1.0 + 5.0 * z,
+    }
+    folder = tmp_path_factory.mktemp("si")
+    write_plotfile(folder / "plt00000", fields, edges)
+    return folder, fields, centers
+
+
+@pytest.fixture
+def extract_si(si_plotfile, tmp_path_factory, monkeypatch):
+    """Return a function that runs a script on si_plotfile and returns its output."""
+
+    def run(script, *options):
+        outpath = tmp_path_factory.mktemp("saved")
+        paths = ("--datapath", str(si_plotfile[0]), "--outpath", str(outpath))
+        monkeypatch.setattr("sys.argv", [script.__file__, *paths, *options])
+        script.main()
+        (saved,) = outpath.iterdir()
+        return saved
+
+    return run
+
+
+def read_slice(path):
+    """Return the values in a file saved by extract_slices."""
+    (values,) = np.load(path, allow_pickle=True)["slices"][()].values()
+    return values
+
+
+@pytest.mark.parametrize("normal, location", [("z", "0.1375"), ("xz", "0.14")])
+@pytest.mark.parametrize(
+    "field, cgs_units, si_units",
+    [
+        (["density"], "g/cm**3", "kg/m**3"),
+        (["y_velocity"], "cm/s", "m/s"),
+        (["temp"], "dimensionless", "dimensionless"),
+        # yt works these out from the fields in the plotfile
+        (["velocity_magnitude"], "cm/s", "m/s"),
+        (["kinetic_energy_density"], "dyn/cm**2", "Pa"),
+        (["density", "--gradient", "x"], "g/cm**4", "kg/m**4"),
+        (["temp", "--gradient", "magnitude"], "1/cm", "1/m"),
+        (["y_velocity", "--gradient", "x"], "1/s", "1/s"),
+    ],
+)
+def test_si_slices(extract_si, normal, location, field, cgs_units, si_units):
+    """Without --SI yt takes the same numbers for cgs, so only the units may differ."""
+    where = ("--normal", normal, "--min", location, "--max", location)
+    options = ("--field", *field, *where, "--num_slices", "1")
+    cgs = read_slice(extract_si(extract_slices, *options))
+    si = read_slice(extract_si(extract_slices, *options, "--SI"))
+
+    assert (str(cgs.units), str(si.units)) == (cgs_units, si_units)
+    assert np.ptp(cgs) > 0
+    np.testing.assert_allclose(si, cgs.d, rtol=1e-12)
+
+
+def test_si_slices_hold_the_numbers_of_the_plotfile(si_plotfile, extract_si):
+    _, fields, _ = si_plotfile
+    # The sixth layer of cells along z
+    where = ("--normal", "z", "--min", "0.1375", "--max", "0.1375", "--num_slices", "1")
+    for name in ("density", "y_velocity"):
+        saved = extract_si(extract_slices, "--SI", "--field", name, *where)
+        expected = fields[name][:, :, 5].T
+        np.testing.assert_allclose(read_slice(saved), expected, rtol=1e-12)
+
+    # y_velocity rises by 30 m/s per m along x, away from the edges of the domain
+    options = ("--SI", "--field", "y_velocity", "--gradient", "x")
+    saved = extract_si(extract_slices, *options, *where)
+    np.testing.assert_allclose(read_slice(saved)[:, 1:-1], 30.0)
+
+
+@pytest.mark.parametrize(
+    "normal, coords", [("y", ("0.1375", "0.04375")), ("xz", ("0", "0.07", "0.1"))]
+)
+@pytest.mark.parametrize(
+    "field, cgs_units, si_units",
+    [
+        ("density", "g/cm**3", "kg/m**3"),
+        ("y_velocity", "cm/s", "m/s"),
+        ("temp", "dimensionless", "dimensionless"),
+        ("kinetic_energy_density", "dyn/cm**2", "Pa"),
+    ],
+)
+def test_si_lines(si_plotfile, extract_si, normal, coords, field, cgs_units, si_units):
+    options = ("--field", field, "--normal", normal, "--coords", *coords)
+    cgs = pd.read_pickle(extract_si(lines, *options))
+    si = pd.read_pickle(extract_si(lines, *options, "--SI"))
+
+    assert cgs.attrs["units"] == {"position": "cm", "field": cgs_units}
+    assert si.attrs["units"] == {"position": "m", "field": si_units}
+    np.testing.assert_allclose(si.index, cgs.index, rtol=1e-12)
+    np.testing.assert_allclose(si, cgs, rtol=1e-12)
+
+    _, fields, centers = si_plotfile
+    if normal == "y" and field in fields:
+        # Along y through the fourth cell in x and the sixth in z
+        np.testing.assert_allclose(si.index, centers[1])
+        np.testing.assert_allclose(si[0.5], fields[field][3, :, 5])
+
+
+@pytest.mark.parametrize(
+    "options, label",
+    [
+        (["density"], "density (g/cm**3)"),
+        (["density", "--SI"], "density (kg/m**3)"),
+        (["density", "--SI", "--gradient", "x"], "density_gradient_x (kg/m**4)"),
+        (["temp", "--SI"], "temp"),
+    ],
+)
+def test_plot_slices_labels_the_colorbar(
+    extract_si, tmp_path, monkeypatch, options, label
+):
+    where = ("--normal", "z", "--min", "0.1375", "--max", "0.1375", "--num_slices", "1")
+    saved = extract_si(extract_slices, "--field", *options, *where)
+
+    matplotlib.use("Agg")
+    figures = []
+    monkeypatch.setattr(
+        "matplotlib.figure.Figure.savefig", lambda fig, *_, **__: figures.append(fig)
+    )
+    paths = ("--datapath", str(saved.parent), "--outpath", str(tmp_path))
+    # A small image with long tick labels leaves little room beside the colorbar
+    view = ("--pbox", "0", "0", "0.1", "0.05", "--fbounds", "-20000", "20000")
+    options = ("--field", label.split()[0], *view)
+    monkeypatch.setattr("sys.argv", ["plot_slices.py", *paths, *options])
+    plot_slices.main()
+
+    (fig,) = figures
+    fig.draw_without_rendering()
+    colorbar_label = fig.axes[-1].yaxis.label
+    assert colorbar_label.get_text() == label
+    assert colorbar_label.get_window_extent().x1 <= fig.bbox.x1
+
+
 def test_threshold_mask_keeps_finest_cells_inside_the_band():
     values = np.array([0.5, 2.0, 3.0, 5.0, 2.5])
     child_mask = np.array([True, True, False, True, True])
